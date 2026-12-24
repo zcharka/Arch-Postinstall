@@ -34,9 +34,9 @@ SigLevel = Optional DatabaseOptional TrustedOnly
 Include = /etc/pacman.d/cachyos-mirrorlist
 EOF
 
-echo "Installationing programs"
+echo "Installing programs"
 # installation
-sudo pacman -S librewolf steam discord python protontricks wine filezilla flatpak git base-devel filezilla tailscale vlc prismlauncher protonup-qt btop libreoffice protontricks firefox gimp dnsmasq cmake extra-cmake-modules fastfetch --noconfirm
+sudo pacman -S librewolf steam discord python protontricks wine filezilla flatpak git base-devel filezilla tailscale vlc prismlauncher protonup-qt btop libreoffice protontricks firefox gimp dnsmasq cmake extra-cmake-modules fastfetch curl unzip glib2 linexin-center discover kate firefox --noconfirm
 # AUR (wrappers and programs)
 mkdir /tmp/yay
 git clone https://aur.archlinux.org/yay.git /tmp/yay
@@ -49,10 +49,20 @@ yay -S pamac-aur anydesk-bin antigravity hydra-launcher-bin --noconfirm
 flatpak install flathub --system io.github.Faugus.faugus-launcher it.mijorus.gearlever org.vinegarhq.Sober -y
 
 # virtualisation
-sudo pacman -S --needed --noconfirm libvirt
+sudo pacman -S --needed --noconfirm libvirt virt-manager
 sudo systemctl enable --now libvirtd 
 sudo usermod -aG libvirt "$USER"
 sudo virsh -c qemu:///system net-autostart default && sudo virsh -c qemu:///system net-start default
+
+# cups
+pacman -S --needed --noconfirm cups cups-filters system-config-printer
+systemctl enable --now cups.service
+
+# Installing bibata modern classic
+if [ ! -d "/usr/share/icons/Bibata-Modern-Classic" ]; then
+    curl -sL "https://github.com/ful1e5/Bibata_Cursor/releases/latest/download/Bibata-Modern-Classic.tar.xz" -o /tmp/bibata.tar.xz
+    tar -xf /tmp/bibata.tar.xz -C /usr/share/icons/
+    rm -f /tmp/bibata.tar.xz
 
 # custom fastfetch
 cat <<'EOF' > /$home/.config/fastfetch
@@ -143,165 +153,64 @@ cat <<'EOF' > /$home/.config/fastfetch
   ],
 }
 
-
 EOF
 
 echo "Choosing and installing DE"
 
 
-install_gnome_extensions() {
-    pacman -S --needed --noconfirm curl jq unzip dconf glib2
+install_gnome_extension() {
+    local UUID="$1"
+    local DEST="/usr/share/gnome-shell/extensions/${UUID}"
 
-    local shell_pkg_version
-    local shell_version
-
-    shell_pkg_version=$(pacman -Q gnome-shell | awk '{print $2}' | sed 's/^[0-9]*://')
-    shell_version="${shell_pkg_version%%.*}"
-
-    if [[ ! "$shell_version" =~ ^[0-9]+$ ]]; then
-        echo "Unable to determine the GNOME Shell version."
-        return 1
+    if [ -d "$DEST" ]; then
+        echo "Extension $UUID already installed, skipping."
+        return 0
     fi
 
-    echo "GNOME Shell detected: $shell_version"
+    echo "Installing GNOME extension: $UUID ..."
 
-    local extensions=(
-        "blur-my-shell@aunetx"
-        "accent-directories@taiwbi.com"
-        "gtk4-ding@smedius.gitlab.com"
-        "dash-to-dock@micxgx.gmail.com"
-        "gsconnect@andyholmes.github.io"
-        "appindicatorsupport@rgcjonas.gmail.com"
-        "rounded-window-corners@fxgn"
-        "quick-settings-audio-panel@rayzeq.github.io"
-        "user-theme@gnome-shell-extensions.gcampax.github.com"
-    )
-
-    local extension_dir="/usr/share/gnome-shell/extensions"
-    local -a installed_extensions=()
-
-    mkdir -p "$extension_dir"
-
-    for uuid in "${extensions[@]}"; do
-        echo "Downloading: $uuid"
-
-        local info_json
-        local download_url
-        local tmpdir
-        local actual_uuid
-        local destination
-
-        if ! info_json=$(curl -fsSL --retry 2 \
-            "https://extensions.gnome.org/extension-info/?uuid=${uuid}&shell_version=${shell_version}"); then
-            echo "Failed to retrieve information about: $uuid"
-            continue
+    # Pobierz info o rozszerzeniu z API (najpierw dla GNOME 51, potem fallback do 50)
+    local INFO=""
+    local DOWNLOAD_URL=""
+    local SHELL_VERSION
+    for SHELL_VERSION in "51" "50"; do
+        INFO=$(curl -s "https://extensions.gnome.org/extension-info/?uuid=${UUID}&shell_version=${SHELL_VERSION}" 2>/dev/null)
+        DOWNLOAD_URL=$(echo "$INFO" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('download_url',''))" 2>/dev/null)
+        if [ -n "$DOWNLOAD_URL" ]; then
+            break
         fi
-
-        download_url=$(jq -r '.download_url // empty' <<< "$info_json")
-
-        if [[ -z "$download_url" ]]; then
-            echo "No compatible version: $uuid"
-            continue
-        fi
-
-        if [[ "$download_url" != http* ]]; then
-            download_url="https://extensions.gnome.org${download_url}"
-        fi
-
-        tmpdir=$(mktemp -d)
-
-        if ! curl -fsSL --retry 2 "$download_url" -o "$tmpdir/extension.zip" ||
-           ! unzip -q "$tmpdir/extension.zip" -d "$tmpdir/unpacked"; then
-            echo "Error downloading or unpacking: $uuid"
-            rm -rf "$tmpdir"
-            continue
-        fi
-
-        actual_uuid=$(jq -r '.uuid // empty' "$tmpdir/unpacked/metadata.json" 2>/dev/null)
-
-        if [[ "$actual_uuid" != "$uuid" ]]; then
-            echo "Invalid extension UUID: $uuid"
-            rm -rf "$tmpdir"
-            continue
-        fi
-
-        destination="$extension_dir/$uuid"
-
-        rm -rf "$destination"
-        mkdir -p "$destination"
-        cp -a "$tmpdir/unpacked/." "$destination/"
-        chmod -R a+rX "$destination"
-
-        if [[ -d "$destination/schemas" ]]; then
-            glib-compile-schemas "$destination/schemas"
-        fi
-
-        installed_extensions+=("$uuid")
-
-        rm -rf "$tmpdir"
-
-        echo "Installed: $uuid"
     done
 
-    if (( ${#installed_extensions[@]} == 0 )); then
-        echo "No extension has been installed."
+    if [ -z "$DOWNLOAD_URL" ]; then
+        echo "WARNING: Could not find download URL for $UUID, skipping."
         return 1
     fi
 
-    echo "Configuring default active extensions"
+    # Pobierz ZIP i rozpakuj
+    mkdir -p "$DEST"
+    curl -sL "https://extensions.gnome.org${DOWNLOAD_URL}" -o /tmp/ext.zip
+    unzip -qo /tmp/ext.zip -d "$DEST"
+    rm -f /tmp/ext.zip
+    chmod -R 755 "$DEST"
 
-    mkdir -p /etc/dconf/profile /etc/dconf/db/local.d
-
-    if [[ ! -f /etc/dconf/profile/user ]]; then
-        printf 'user-db:user\nsystem-db:local\n' > /etc/dconf/profile/user
-    else
-        if ! grep -Fxq 'user-db:user' /etc/dconf/profile/user; then
-            sed -i '1i user-db:user' /etc/dconf/profile/user
-        fi
-
-        if ! grep -Fxq 'system-db:local' /etc/dconf/profile/user; then
-            echo 'system-db:local' >> /etc/dconf/profile/user
-        fi
+    if [ -d "${DEST}/schemas" ]; then
+        glib-compile-schemas "${DEST}/schemas" || true
     fi
 
-    {
-        echo '[org/gnome/shell]'
-        printf 'enabled-extensions=['
+    echo "Installed $UUID successfully."
 
-        for i in "${!installed_extensions[@]}"; do
-            (( i > 0 )) && printf ', '
-            printf "'%s'" "${installed_extensions[$i]}"
-        done
-
-        echo ']'
-    } > /etc/dconf/db/local.d/90-arcos-extensions
-
-    dconf update
 }
+
+
+
 
 
 install_plasma() {
     echo "Instalowanie KDE Plasma"
-    sudo pacman -S plasma-desktop
-    sudo pacman -S kwin kvantum --noconfirm
-    yay -S qt5-tools --noconfirm
+    sudo pacman -S plasma-desktop kwin kvantum kinexin-deco linexin-desktop-presets --noconfirm
+    yay -S qt5-tools kwin-effects-glass-git --noconfirm
     # rounded corners
-    mkdir /rmp/rounded-corners
-    git clone https://github.com/matinlotfali/KDE-Rounded-Corners /tmp/rounded-corners
-    cd KDE-Rounded-Corners /tmp/rounded-corners
-    mkdir build
-    cd build
-    cmake ..
-    cmake --build . -j
-    sudo make install
-    # glass
-    git clone https://github.com/4v3ngR/kwin-effects-glass
-    cd kwin-effects-glass
-    mkdir build
-    cd build
-    cmake .. -DCMAKE_INSTALL_PREFIX=/usr
-    make -j$(nproc)
-    sudo make install
+    sudo pamac build kwin-effect-rounded-corners-git
     # theme
     git clone https://github.com/vinceliuice/layan-kde /tmp/layan
     cd /tmp/layan
@@ -315,10 +224,23 @@ install_plasma() {
 }
 
 install_gnome() {
-    echo "Instalowanie GNOME"
+    echo "Installing GNOME"
     sudo pacman -S gnome --noconfirm
     flatpak install flathub --system com.mattjakeman.ExtensionManager -y
-    install_gnome_extensions
+    GNOME_EXTENSIONS=(
+      "blur-my-shell@aunetx"
+      "accent-directories@taiwbi.com"
+      "gtk4-ding@smedius.gitlab.com"
+      "dash-to-dock@micxgx.gmail.com"
+      "gsconnect@andyholmes.github.io"
+      "appindicatorsupport@rgcjonas.gmail.com"
+      "rounded-window-corners@fxgn"
+      "quick-settings-audio-panel@rayzeq.github.io"
+      "user-theme@gnome-shell-extensions.gcampax.github.com"
+)
+  for ext in "${GNOME_EXTENSIONS[@]}"; do
+      install_gnome_extension "$ext"
+  done
     echo "Installation complete"
 }
 
