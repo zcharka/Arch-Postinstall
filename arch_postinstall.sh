@@ -3,6 +3,9 @@
 username="${SUDO_USER:-$USER}"
 home="$(getent passwd "$username" | cut -d: -f6)"
 
+mkdir -p "$home/.local/share" "$home/.config"
+sudo chown -R "$username:" "$home/.local" "$home/.config"
+
 if [[ -z "$home" ]]; then
     echo "Home directory not found!"
     exit 1
@@ -27,7 +30,7 @@ Server = https://petexy.github.io/linexin-repo/x86_64
 EOF
 fi
 
-sudo pacman -Sy linexin-keyring --no-confirm
+sudo pacman -Sy linexin-keyring --noconfirm
 
 # cachyos
 sudo pacman-key --recv-keys F3B607488DB35A47 --keyserver keyserver.ubuntu.com
@@ -39,25 +42,28 @@ sudo pacman -U 'https://mirror.cachyos.org/repo/x86_64/cachyos/cachyos-keyring-2
 'https://mirror.cachyos.org/repo/x86_64/cachyos/cachyos-v4-mirrorlist-27-1-any.pkg.tar.zst' \
 'https://mirror.cachyos.org/repo/x86_64/cachyos/pacman-7.1.0.r9.g54d9411-6-x86_64.pkg.tar.zst' --noconfirm
 
-if ! grep -Fxq '[linexin-repo]' /etc/pacman.conf; then
+if ! grep -Fxq '[cachyos]' /etc/pacman.conf; then
     sudo tee -a /etc/pacman.conf > /dev/null <<'EOF'
 [cachyos]
-SigLevel = Optional DatabaseOptional TrustedOnly
 Include = /etc/pacman.d/cachyos-mirrorlist
 EOF
+fi
+
+sudo sed -i '/^#\[multilib\]/,/^#Include/ s/^#//' /etc/pacman.conf
 
 sudo pacman -Sy
 
 echo "Installing programs"
 # installation
-sudo pacman -S librewolf steam discord python protontricks wine filezilla flatpak git base-devel tailscale vlc prismlauncher protonup-qt btop libreoffice firefox gimp dnsmasq cmake extra-cmake-modules fastfetch curl unzip glib2 linexin-center discover kate firefox fakeroot vulkan-headers --noconfirm
+sudo pacman -S librewolf steam discord python protontricks wine filezilla flatpak git base-devel tailscale vlc prismlauncher btop libreoffice firefox gimp dnsmasq cmake extra-cmake-modules fastfetch curl unzip glib2 linexin-center discover kate firefox fakeroot vulkan-headers --noconfirm
+sudo pacman -S fakeroot --noconfirm
 # AUR (wrappers and programs)
-mkdir /tmp/yay
+sudo rm -rf /tmp/yay /tmp/kwin /tmp/layan /tmp/tela
 git clone https://aur.archlinux.org/yay.git /tmp/yay
 cd /tmp/yay
 makepkg -si --noconfirm
 
-yay -S pamac-aur anydesk-bin antigravity hydra-launcher-bin --noconfirm
+yay -S pamac-aur anydesk-bin antigravity hydra-launcher-bin protonup-qt --noconfirm
 
 # flatpak
 sudo flatpak remote-add --if-not-exists --system flathub https://flathub.org/repo/flathub.flatpakrepo
@@ -76,7 +82,7 @@ sudo systemctl enable --now cups.service
 # Installing bibata modern classic
 if [ ! -d "/usr/share/icons/Bibata-Modern-Classic" ]; then
     curl -sL "https://github.com/ful1e5/Bibata_Cursor/releases/latest/download/Bibata-Modern-Classic.tar.xz" -o /tmp/bibata.tar.xz
-    tar -xf /tmp/bibata.tar.xz -C /usr/share/icons/
+    sudo tar -xf /tmp/bibata.tar.xz -C /usr/share/icons/
     rm -f /tmp/bibata.tar.xz
 fi
 
@@ -202,14 +208,14 @@ install_gnome_extension() {
         return 1
     fi
 
-    mkdir -p "$DEST"
+    sudo mkdir -p "$DEST"
     curl -sL "https://extensions.gnome.org${DOWNLOAD_URL}" -o /tmp/ext.zip
-    unzip -qo /tmp/ext.zip -d "$DEST"
+    sudo unzip -qo /tmp/ext.zip -d "$DEST"
     rm -f /tmp/ext.zip
-    chmod -R 755 "$DEST"
+    sudo chmod -R 755 "$DEST"
 
     if [ -d "${DEST}/schemas" ]; then
-        glib-compile-schemas "${DEST}/schemas" || true
+        sudo glib-compile-schemas "${DEST}/schemas" || true
     fi
 
     echo "Installed $UUID successfully."
@@ -220,7 +226,7 @@ install_plasma() {
     echo "Instalowanie KDE Plasma"
     sudo pacman -S plasma-desktop kwin kvantum kinexin-deco linexin-desktop-presets --noconfirm
     yay -S qt5-tools --noconfirm
-    sudo mkdir -p /tmp/kwin/glass && sudo mkdir -p /tmp/kwin/corners
+    mkdir -p /tmp/kwin/glass && mkdir -p /tmp/kwin/corners
     git clone https://github.com/4v3ngR/kwin-effects-glass /tmp/kwin/glass
     cd /tmp/kwin/glass
     mkdir build
@@ -245,6 +251,8 @@ install_plasma() {
     git clone https://github.com/vinceliuice/Tela-icon-theme /tmp/tela
     cd /tmp/tela
     ./install.sh
+    sudo pacman -S --needed --noconfirm konsole dolphin plasma-login-manager
+    sudo systemctl enable --force plasmalogin.service
     echo "Installation complete"
 }
 
@@ -266,6 +274,7 @@ install_gnome() {
   for ext in "${GNOME_EXTENSIONS[@]}"; do
       install_gnome_extension "$ext"
   done
+    sudo systemctl enable gdm
     echo "Installation complete"
 }
 
@@ -279,7 +288,7 @@ install_mango() {
 
 install_linexinbar() {
     echo "Installing LinexinBar"
-    sudo pacman -S lxb-desktop cedm -noconfirm
+    sudo pacman -S lxb-desktop cedm --noconfirm
     echo "Installation complete"
 }
 
