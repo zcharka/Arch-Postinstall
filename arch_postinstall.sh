@@ -1,22 +1,33 @@
-home=$(getent passwd "$username" | cut -d: -f6)
+#!/usr/bin/env bash
+
+username="${SUDO_USER:-$USER}"
+home="$(getent passwd "$username" | cut -d: -f6)"
+
+if [[ -z "$home" ]]; then
+    echo "Home directory not found!"
+    exit 1
+fi
 
 echo "Installation script for daily programs by zcharka"
 
 # update
-sudo pacman -Syu --no-confirm
+sudo pacman -Syu --noconfirm
 
 #repos
 echo "Adding the repos"
 # linexin-repo
 sudo pacman-key --recv-keys D983B0DF839B8A5E5699BA3499455E14A4CD88E6 --keyserver keyserver.ubuntu.com
 sudo pacman-key --lsign-key D983B0DF839B8A5E5699BA3499455E14A4CD88E6
-sudo pacman -Sy linexin-keyring --no-confirm
 
-cat <<'EOF' > /etc/pacman.conf
+if ! grep -Fxq '[linexin-repo]' /etc/pacman.conf; then
+    sudo tee -a /etc/pacman.conf > /dev/null <<'EOF'
 [linexin-repo]
 SigLevel = Optional DatabaseOptional TrustedOnly
 Server = https://petexy.github.io/linexin-repo/x86_64
 EOF
+fi
+
+sudo pacman -Sy linexin-keyring --no-confirm
 
 # cachyos
 sudo pacman-key --recv-keys F3B607488DB35A47 --keyserver keyserver.ubuntu.com
@@ -28,15 +39,18 @@ sudo pacman -U 'https://mirror.cachyos.org/repo/x86_64/cachyos/cachyos-keyring-2
 'https://mirror.cachyos.org/repo/x86_64/cachyos/cachyos-v4-mirrorlist-27-1-any.pkg.tar.zst' \
 'https://mirror.cachyos.org/repo/x86_64/cachyos/pacman-7.1.0.r9.g54d9411-6-x86_64.pkg.tar.zst' --noconfirm
 
-cat <<'EOF' > /etc/pacman.conf
+if ! grep -Fxq '[linexin-repo]' /etc/pacman.conf; then
+    sudo tee -a /etc/pacman.conf > /dev/null <<'EOF'
 [cachyos]
 SigLevel = Optional DatabaseOptional TrustedOnly
 Include = /etc/pacman.d/cachyos-mirrorlist
 EOF
 
+sudo pacman -Sy
+
 echo "Installing programs"
 # installation
-sudo pacman -S librewolf steam discord python protontricks wine filezilla flatpak git base-devel filezilla tailscale vlc prismlauncher protonup-qt btop libreoffice protontricks firefox gimp dnsmasq cmake extra-cmake-modules fastfetch curl unzip glib2 linexin-center discover kate firefox --noconfirm
+sudo pacman -S librewolf steam discord python protontricks wine filezilla flatpak git base-devel tailscale vlc prismlauncher protonup-qt btop libreoffice firefox gimp dnsmasq cmake extra-cmake-modules fastfetch curl unzip glib2 linexin-center discover kate firefox fakeroot vulkan-headers --noconfirm
 # AUR (wrappers and programs)
 mkdir /tmp/yay
 git clone https://aur.archlinux.org/yay.git /tmp/yay
@@ -46,6 +60,7 @@ makepkg -si --noconfirm
 yay -S pamac-aur anydesk-bin antigravity hydra-launcher-bin --noconfirm
 
 # flatpak
+sudo flatpak remote-add --if-not-exists --system flathub https://flathub.org/repo/flathub.flatpakrepo
 flatpak install flathub --system io.github.Faugus.faugus-launcher it.mijorus.gearlever org.vinegarhq.Sober -y
 
 # virtualisation
@@ -55,17 +70,19 @@ sudo usermod -aG libvirt "$USER"
 sudo virsh -c qemu:///system net-autostart default && sudo virsh -c qemu:///system net-start default
 
 # cups
-pacman -S --needed --noconfirm cups cups-filters system-config-printer
-systemctl enable --now cups.service
+sudo pacman -S --needed --noconfirm cups cups-filters system-config-printer
+sudo systemctl enable --now cups.service
 
 # Installing bibata modern classic
 if [ ! -d "/usr/share/icons/Bibata-Modern-Classic" ]; then
     curl -sL "https://github.com/ful1e5/Bibata_Cursor/releases/latest/download/Bibata-Modern-Classic.tar.xz" -o /tmp/bibata.tar.xz
     tar -xf /tmp/bibata.tar.xz -C /usr/share/icons/
     rm -f /tmp/bibata.tar.xz
+fi
 
 # custom fastfetch
-cat <<'EOF' > /$home/.config/fastfetch
+mkdir $home/.config/fastfetch
+cat <<'EOF' > $home/.config/fastfetch/config.jsonc
 {
 
   "display": {
@@ -169,7 +186,6 @@ install_gnome_extension() {
 
     echo "Installing GNOME extension: $UUID ..."
 
-    # Pobierz info o rozszerzeniu z API (najpierw dla GNOME 51, potem fallback do 50)
     local INFO=""
     local DOWNLOAD_URL=""
     local SHELL_VERSION
@@ -186,7 +202,6 @@ install_gnome_extension() {
         return 1
     fi
 
-    # Pobierz ZIP i rozpakuj
     mkdir -p "$DEST"
     curl -sL "https://extensions.gnome.org${DOWNLOAD_URL}" -o /tmp/ext.zip
     unzip -qo /tmp/ext.zip -d "$DEST"
@@ -201,16 +216,26 @@ install_gnome_extension() {
 
 }
 
-
-
-
-
 install_plasma() {
     echo "Instalowanie KDE Plasma"
     sudo pacman -S plasma-desktop kwin kvantum kinexin-deco linexin-desktop-presets --noconfirm
-    yay -S qt5-tools kwin-effects-glass-git --noconfirm
+    yay -S qt5-tools --noconfirm
+    sudo mkdir -p /tmp/kwin/glass && sudo mkdir -p /tmp/kwin/corners
+    git clone https://github.com/4v3ngR/kwin-effects-glass /tmp/kwin/glass
+    cd /tmp/kwin/glass
+    mkdir build
+    cd build
+    cmake .. -DCMAKE_INSTALL_PREFIX=/usr
+    make -j$(nproc)
+    sudo make install
     # rounded corners
-    sudo pamac build kwin-effect-rounded-corners-git
+    git clone https://github.com/matinlotfali/KDE-Rounded-Corners /tmp/kwin/corners
+    cd /tmp/kwin/corners
+    mkdir build
+    cd build
+    cmake ..
+    cmake --build . -j
+    sudo make install
     # theme
     git clone https://github.com/vinceliuice/layan-kde /tmp/layan
     cd /tmp/layan
@@ -247,14 +272,14 @@ install_gnome() {
 install_mango() {
     echo "Instalowanie Mango Window Manager"
     sudo pacman -S mangowm rofi waybar swaybg pamixer --noconfirm
-    git clone https://github.com/zcharka/mango-configs &home/.config
+    git clone https://github.com/zcharka/mango-configs.git "$home/.config/mango"
 
     echo "Installation complete"
 }
 
 install_linexinbar() {
     echo "Installing LinexinBar"
-    sudo pacman -S lxb-desktop cedm
+    sudo pacman -S lxb-desktop cedm -noconfirm
     echo "Installation complete"
 }
 
